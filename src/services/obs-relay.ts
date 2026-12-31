@@ -29,6 +29,7 @@ export function extractStreamFromVideo(video: HTMLVideoElement | null): MediaStr
 export class ObsStreamBroadcaster {
   private channel: BroadcastChannel | null = null;
   private pc: RTCPeerConnection | null = null;
+  private viewerReady = false;
   private getStream: () => MediaStream | null;
 
   constructor(getStream: () => MediaStream | null) {
@@ -46,19 +47,21 @@ export class ObsStreamBroadcaster {
       if (!msg) return;
 
       if (msg.type === 'obs-ready') {
+        this.viewerReady = true;
         await this.createOffer();
       } else if (msg.type === 'answer' && this.pc) {
         await this.pc.setRemoteDescription(msg.sdp).catch(() => undefined);
       } else if (msg.type === 'ice-to-sender' && this.pc) {
         await this.pc.addIceCandidate(msg.candidate).catch(() => undefined);
       } else if (msg.type === 'obs-bye') {
+        this.viewerReady = false;
         this.closePeer();
       }
     };
   }
 
   public async notifyStreamUpdated(): Promise<void> {
-    if (!this.pc) return;
+    if (!this.viewerReady && !this.pc) return;
     await this.createOffer();
   }
 
@@ -96,6 +99,7 @@ export class ObsStreamBroadcaster {
   }
 
   public stop(): void {
+    this.viewerReady = false;
     this.closePeer();
     if (this.channel) {
       this.channel.close();

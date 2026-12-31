@@ -1,6 +1,10 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+dotenv.config({ path: path.join(projectRoot, '.env') });
 dotenv.config();
 
 const envSchema = z.object({
@@ -13,7 +17,11 @@ const envSchema = z.object({
   STORAGE_BUCKET: z.string().optional().default(''),
   STORAGE_ACCESS_KEY: z.string().optional().default(''),
   STORAGE_SECRET_KEY: z.string().optional().default(''),
-  VIDU_MOCK_MODE: z
+  MONGODB_URI: z.string().optional().default(''),
+  MONGODB_DB_NAME: z.string().trim().min(1).default('vidu_s3'),
+  AUTH_TOKEN_SECRET: z.string().optional().default(''),
+  ADMIN_EMAIL: z.string().optional().default(''),
+  ALLOW_UNAUTHENTICATED_LOCAL: z
     .string()
     .optional()
     .transform((val) => val === 'true'),

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
   createEditingStreamSession,
@@ -9,8 +9,19 @@ import {
   ViduApiError,
 } from '../services/vidu.service.ts';
 import { logger } from '../config/env.ts';
+import {
+  extractBearerToken,
+  resolveApiKeyForVidu,
+} from '../services/auth.service.ts';
 
 export const viduRouter = Router();
+
+function resolveViduAuth(req: Request) {
+  return resolveApiKeyForVidu(
+    req.header('x-vidu-api-key'),
+    extractBearerToken(req.header('authorization'))
+  );
+}
 
 const createSessionSchema = z.object({
   callMode: z.enum(['video', 'audio']).default('video'),
@@ -42,8 +53,15 @@ viduRouter.post('/create-session', async (req, res) => {
   }
 
   try {
-    const apiKeyOverride = req.header('x-vidu-api-key')?.trim();
-    const session = await createLiveSession(parsed.data, apiKeyOverride);
+    const resolved = await resolveViduAuth(req);
+    if (!resolved.ok) {
+      res.status(resolved.statusCode).json({
+        error: resolved.error,
+        code: resolved.code,
+      });
+      return;
+    }
+    const session = await createLiveSession(parsed.data, resolved.effectiveApiKey);
     res.status(200).json(session);
   } catch (err) {
     if (err instanceof ViduApiError) {
@@ -83,8 +101,15 @@ viduRouter.post('/create-editing-stream', async (req, res) => {
   }
 
   try {
-    const apiKeyOverride = req.header('x-vidu-api-key')?.trim();
-    const session = await createEditingStreamSession(parsed.data, apiKeyOverride);
+    const resolved = await resolveViduAuth(req);
+    if (!resolved.ok) {
+      res.status(resolved.statusCode).json({
+        error: resolved.error,
+        code: resolved.code,
+      });
+      return;
+    }
+    const session = await createEditingStreamSession(parsed.data, resolved.effectiveApiKey);
     res.status(200).json(session);
   } catch (err) {
     if (err instanceof ViduApiError) {
@@ -113,8 +138,15 @@ viduRouter.get('/query-session/:liveId', async (req, res) => {
   }
 
   try {
-    const apiKeyOverride = req.header('x-vidu-api-key')?.trim();
-    const result = await queryLiveSession(liveId, apiKeyOverride);
+    const resolved = await resolveViduAuth(req);
+    if (!resolved.ok) {
+      res.status(resolved.statusCode).json({
+        error: resolved.error,
+        code: resolved.code,
+      });
+      return;
+    }
+    const result = await queryLiveSession(liveId, resolved.effectiveApiKey);
     res.status(200).json(result);
   } catch (err) {
     if (err instanceof ViduApiError) {
@@ -137,8 +169,15 @@ viduRouter.get('/query-recording/:liveId', async (req, res) => {
   }
 
   try {
-    const apiKeyOverride = req.header('x-vidu-api-key')?.trim();
-    const result = await queryRecording(liveId, apiKeyOverride);
+    const resolved = await resolveViduAuth(req);
+    if (!resolved.ok) {
+      res.status(resolved.statusCode).json({
+        error: resolved.error,
+        code: resolved.code,
+      });
+      return;
+    }
+    const result = await queryRecording(liveId, resolved.effectiveApiKey);
     res.status(200).json(result);
   } catch (err) {
     if (err instanceof ViduApiError) {

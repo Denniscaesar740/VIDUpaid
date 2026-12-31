@@ -142,6 +142,7 @@ export class ViduRtcService {
         engineAny.setRemoteViewConfig(el, userId, 1);
         this.attachedRemoteUserId = userId;
         this.attachedRemoteEl = el;
+        void el.play().catch(() => undefined);
       }
     } catch (err) {
       this.callbacks.onError?.(
@@ -347,6 +348,9 @@ export class ViduRtcService {
           if (this.remoteVideoElement) {
             this.attachRemoteView(userId, this.remoteVideoElement);
           }
+          if (typeof engineAny.subscribeRemoteMediaStream === 'function') {
+            engineAny.subscribeRemoteMediaStream(userId, 1, true, false);
+          }
         }
       });
 
@@ -445,6 +449,9 @@ export class ViduRtcService {
         this.remoteUserId = target;
         if (this.remoteVideoElement) {
           this.attachRemoteView(target, this.remoteVideoElement);
+        }
+        if (typeof engineAny.subscribeRemoteMediaStream === 'function') {
+          engineAny.subscribeRemoteMediaStream(target, 1, true, false);
         }
       }
     }

@@ -53,7 +53,10 @@ uploadRouter.post('/', upload.single('image'), async (req, res) => {
 
 uploadRouter.delete('/:filename', async (req, res) => {
   try {
-    const deleted = await deleteUploadedImage(req.params.filename);
+    const filename = Array.isArray(req.params.filename)
+      ? req.params.filename[0]
+      : req.params.filename;
+    const deleted = await deleteUploadedImage(filename);
     if (!deleted) {
       res.status(404).json({ error: 'Image not found', code: 'NOT_FOUND' });
       return;

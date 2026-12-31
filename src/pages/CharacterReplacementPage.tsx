@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   Camera,
@@ -25,6 +26,7 @@ import {
   createEditingStreamSession,
   queryLiveSession,
   uploadReferenceImage,
+  ViduClientError,
 } from '@/services/vidu/vidu-client';
 import { ViduWebSocketService, type WsStatus } from '@/services/vidu/websocket.service';
 import { ViduRtcService, type RtcTelemetryStats } from '@/services/vidu/rtc.service';
@@ -41,6 +43,7 @@ type StreamPhase =
   | 'error';
 
 export function CharacterReplacementPage() {
+  const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -53,6 +56,8 @@ export function CharacterReplacementPage() {
   const [liveId, setLiveId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updateNotice, setUpdateNotice] = useState<string | null>(null);
+  const [localUrlWarning, setLocalUrlWarning] = useState(false);
+  const [credits, setCredits] = useState<number | null>(null);
 
   const [imageUrl, setImageUrl] = useState('');
   const [externalUrlInput, setExternalUrlInput] = useState('');
@@ -96,6 +101,25 @@ export function CharacterReplacementPage() {
   }, [stopPreviewTracksOnly]);
 
   const openCamera = useCallback(async () => {
+    // Pre-check user credit balance before starting session
+    const token = localStorage.getItem('vidu_auth_token');
+    if (token) {
+      try {
+        const meRes = await fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (meRes.ok) {
+          const meData = (await meRes.json()) as { user?: { credits?: number } };
+          if (typeof meData.user?.credits === 'number' && meData.user.credits < 2) {
+            navigate('/billing');
+            return;
+          }
+        }
+      } catch {
+        // Let server enforce credits if /me fails transiently
+      }
+    }
+
     setError(null);
 
     if (previewStreamRef.current) {
@@ -165,6 +189,37 @@ export function CharacterReplacementPage() {
   }, [cameraPreviewOn]);
 
   useEffect(() => {
+    const fetchCredits = async () => {
+      const token = localStorage.getItem('vidu_auth_token');
+      if (!token) return;
+      try {
+        const res = await fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { user?: { credits?: number } };
+        if (typeof data.user?.credits === 'number') {
+          setCredits(data.user.credits);
+          if (phase === 'connected' && data.user.credits < 2) {
+            await rtcRef.current?.disconnect().catch(() => undefined);
+            wsRef.current?.disconnect();
+            rtcRef.current = null;
+            wsRef.current = null;
+            navigate('/billing');
+          }
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+
+    void fetchCredits();
+    if (phase !== 'connected') return;
+    const poll = setInterval(() => void fetchCredits(), 2000);
+    return () => clearInterval(poll);
+  }, [phase, navigate]);
+
+  useEffect(() => {
     if (phase !== 'connected') return;
     const timer = setInterval(() => setDurationSeconds((d) => d + 1), 1000);
     return () => clearInterval(timer);
@@ -198,6 +253,25 @@ export function CharacterReplacementPage() {
   }, [stopPreviewCamera]);
 
   const handleFile = async (file: File) => {
+    // Pre-check user credit balance before starting session
+    const token = localStorage.getItem('vidu_auth_token');
+    if (token) {
+      try {
+        const meRes = await fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (meRes.ok) {
+          const meData = (await meRes.json()) as { user?: { credits?: number } };
+          if (typeof meData.user?.credits === 'number' && meData.user.credits < 2) {
+            navigate('/billing');
+            return;
+          }
+        }
+      } catch {
+        // Let server enforce credits if /me fails transiently
+      }
+    }
+
     setError(null);
     const validation = await validateImageDimensions(file);
     if (!validation.valid) {
@@ -208,6 +282,7 @@ export function CharacterReplacementPage() {
     try {
       const uploaded = await uploadReferenceImage(file);
       setImageUrl(uploaded.url);
+      setLocalUrlWarning(uploaded.publicUrlReachableByVidu === false);
       if (phase === 'connected' && wsRef.current) {
         setUpdateNotice('Switching live character...');
         wsRef.current.sendEditingUpdate(prompt.trim(), [uploaded.url]);
@@ -227,6 +302,9 @@ export function CharacterReplacementPage() {
   };
 
   const handleStartTransform = async () => {
+    if (phase === 'creating_stream' || phase === 'connecting_ws' || phase === 'joining_rtc') {
+      return;
+    }
     if (!imageUrl.trim()) {
       setError('Upload a reference image first on the left panel.');
       return;
@@ -234,6 +312,35 @@ export function CharacterReplacementPage() {
     if (!prompt.trim()) {
       setError('Please enter a character replacement prompt.');
       return;
+    }
+
+    // Clean up any lingering RTC/WS instances before starting a new session
+    if (rtcRef.current) {
+      await rtcRef.current.disconnect().catch(() => undefined);
+      rtcRef.current = null;
+    }
+    if (wsRef.current) {
+      wsRef.current.disconnect();
+      wsRef.current = null;
+    }
+
+    // Pre-check user credit balance before starting session
+    const token = localStorage.getItem('vidu_auth_token');
+    if (token) {
+      try {
+        const meRes = await fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (meRes.ok) {
+          const meData = (await meRes.json()) as { user?: { credits?: number } };
+          if (typeof meData.user?.credits === 'number' && meData.user.credits < 2) {
+            navigate('/billing');
+            return;
+          }
+        }
+      } catch {
+        // Let server enforce credits if /me fails transiently
+      }
     }
 
     setError(null);
@@ -264,6 +371,15 @@ export function CharacterReplacementPage() {
             setUpdateNotice('Live character transformation updated.');
           }
         },
+        onClose: (code, reason) => {
+          if (code === 1008 || reason.toLowerCase().includes('insufficient credits')) {
+            void rtcRef.current?.disconnect();
+            wsRef.current?.disconnect();
+            rtcRef.current = null;
+            wsRef.current = null;
+            navigate('/billing');
+          }
+        },
         onError: (err) => setError(err.message),
       });
       wsRef.current = ws;
@@ -271,7 +387,11 @@ export function CharacterReplacementPage() {
 
       setPhase('joining_rtc');
       const rtc = new ViduRtcService({
-        onRemoteVideoAvailable: () => setRemoteVideoReady(true),
+        onRemoteVideoAvailable: () => {
+          setRemoteVideoReady(true);
+          void remoteVideoRef.current?.play().catch(() => undefined);
+          ws.sendRaw('{"type":"billing_start"}');
+        },
         onTelemetry: (stats) => setTelemetry(stats),
         onError: (err) => setError(err.message),
       });
@@ -290,10 +410,17 @@ export function CharacterReplacementPage() {
       await refreshDevices();
       setPhase('connected');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start live transformation');
-      setPhase('error');
       await rtcRef.current?.disconnect();
       wsRef.current?.disconnect();
+      if (
+        err instanceof ViduClientError &&
+        (err.status === 402 || err.code === 'INSUFFICIENT_CREDITS')
+      ) {
+        navigate('/billing');
+        return;
+      }
+      setError(err instanceof Error ? err.message : 'Failed to start live transformation');
+      setPhase('error');
     }
   };
 
@@ -360,6 +487,30 @@ export function CharacterReplacementPage() {
   return (
     <AppShell>
       <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+              Character Replacement Pro
+            </h1>
+            <p className="text-xs text-zinc-400">
+              2 credits / second while live • Uses your personal API key
+            </p>
+          </div>
+          {credits !== null && (
+            <button
+              type="button"
+              onClick={() => navigate('/billing')}
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                credits < 2
+                  ? 'bg-red-500/15 text-red-300 border-red-500/30 hover:bg-red-500/25'
+                  : 'bg-violet-500/15 text-violet-300 border-violet-500/30 hover:bg-violet-500/25'
+              }`}
+            >
+              {credits} Credits Remaining
+            </button>
+          )}
+        </div>
+
         {error && (
           <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200 flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-red-400 mt-0.5 shrink-0" />
@@ -457,7 +608,11 @@ export function CharacterReplacementPage() {
                 type="button"
                 onClick={() => {
                   if (externalUrlInput.trim().startsWith('http')) {
-                    setImageUrl(externalUrlInput.trim());
+                    const nextUrl = externalUrlInput.trim();
+                    setImageUrl(nextUrl);
+                    setLocalUrlWarning(
+                      nextUrl.includes('localhost') || nextUrl.includes('127.0.0.1')
+                    );
                   }
                 }}
                 className="px-3 py-2 rounded-xl text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
@@ -465,6 +620,16 @@ export function CharacterReplacementPage() {
                 Use
               </button>
             </div>
+
+            {localUrlWarning && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 leading-relaxed">
+                <strong>Localhost URL detected:</strong> Vidu cloud servers cannot download images
+                from <code className="text-amber-100">localhost</code>. Set{' '}
+                <code className="text-amber-100">PUBLIC_BASE_URL</code> to a public tunnel (e.g.
+                ngrok) in <code className="text-amber-100">.env</code>, or paste a public{' '}
+                <code className="text-amber-100">https://</code> image URL above.
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-zinc-400 mb-1.5">
@@ -550,6 +715,7 @@ export function CharacterReplacementPage() {
               {/* Main Transformed Output Video (when live and remote stream ready) */}
               <video
                 ref={remoteVideoRef}
+                autoPlay
                 playsInline
                 className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${isLive && remoteVideoReady ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none'
                   }`}
@@ -558,6 +724,7 @@ export function CharacterReplacementPage() {
               {/* Local Hardware Camera Feed (Full stage during preview/connecting; PiP corner once transformed output arrives) */}
               <video
                 ref={localVideoRef}
+                autoPlay
                 muted
                 playsInline
                 className={

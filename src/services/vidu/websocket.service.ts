@@ -85,7 +85,16 @@ export class ViduWebSocketService {
     const secretParam = clientSecret ? `&client_secret=${encodeURIComponent(clientSecret)}` : '';
     const customKey = useAppStore.getState().customViduApiKey?.trim();
     const apiKeyParam = customKey ? `&api_key=${encodeURIComponent(customKey)}` : '';
-    const wsUrl = `${protocol}//${window.location.host}/ws/vidu?live_id=${encodeURIComponent(liveId)}&mode=${mode}${secretParam}${apiKeyParam}`;
+    let authParam = '';
+    try {
+      const sessionToken = localStorage.getItem('vidu_auth_token')?.trim();
+      if (sessionToken) {
+        authParam = `&auth_token=${encodeURIComponent(sessionToken)}`;
+      }
+    } catch {
+      // localStorage may be unavailable in some test environments
+    }
+    const wsUrl = `${protocol}//${window.location.host}/ws/vidu?live_id=${encodeURIComponent(liveId)}&mode=${mode}${secretParam}${apiKeyParam}${authParam}`;
 
     return new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -238,6 +247,12 @@ export class ViduWebSocketService {
       },
     };
     this.ws.send(JSON.stringify(msg));
+  }
+
+  public sendRaw(raw: string): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(raw);
+    }
   }
 
   public disconnect(): void {

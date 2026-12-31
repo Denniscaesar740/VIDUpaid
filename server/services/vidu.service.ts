@@ -146,31 +146,6 @@ export async function createLiveSession(
   params: CreateLiveSessionParams,
   apiKeyOverride?: string
 ): Promise<ViduCreateSessionResponse> {
-  if (env.VIDU_MOCK_MODE) {
-    logger.warn('vidu.service', 'Running in VIDU_MOCK_MODE — returning mocked session');
-    return {
-      live: {
-        id: `mock_live_${Date.now()}`,
-        status: 'waiting',
-        model: VIDU_MODEL,
-        resolution: '720p',
-        call_mode: params.callMode,
-      },
-      client_secret: `mock_secret_${Date.now()}`,
-      rtc: {
-        provider: 'artc',
-        app_id: 'mock_app_id',
-        channel_id: `mock_channel_${Date.now()}`,
-        user_id: `mock_user_${Date.now()}`,
-        token: 'mock_rtc_token',
-        token_expire_at: Math.floor(Date.now() / 1000) + 3600,
-      },
-      recording: {
-        enabled: Boolean(params.enableRecording),
-      },
-    };
-  }
-
   const resolvedImageUri = await resolveImageUriForVidu(params.imageUri);
 
   const requestBody: ViduCreateSessionRequest = {
@@ -357,18 +332,6 @@ export async function queryLiveSession(
   liveId: string,
   apiKeyOverride?: string
 ): Promise<ViduQuerySessionResponse> {
-  if (env.VIDU_MOCK_MODE) {
-    return {
-      live: {
-        id: liveId,
-        status: 'ended',
-        model: VIDU_MODEL,
-        billed_seconds: 12,
-        credits_cost: 1,
-      },
-    };
-  }
-
   const url = `${env.VIDU_BASE_URL.replace(/\/$/, '')}/live/v1/lives/${encodeURIComponent(liveId)}`;
   const response = await fetch(url, {
     method: 'GET',
@@ -387,13 +350,6 @@ export async function queryRecording(
   liveId: string,
   apiKeyOverride?: string
 ): Promise<ViduRecordingResponse> {
-  if (env.VIDU_MOCK_MODE) {
-    return {
-      available: false,
-      status: 'not_recorded',
-    };
-  }
-
   const url = `${env.VIDU_BASE_URL.replace(/\/$/, '')}/live/v1/lives/${encodeURIComponent(liveId)}/recording`;
   const response = await fetch(url, {
     method: 'GET',
@@ -430,7 +386,6 @@ export function getDiagnostics() {
     viduBaseUrl: env.VIDU_BASE_URL,
     viduWsUrl: env.VIDU_WS_URL,
     expectedModel: VIDU_MODEL,
-    mockMode: Boolean(env.VIDU_MOCK_MODE),
     storageProvider: env.STORAGE_PROVIDER,
     publicBaseUrl: env.PUBLIC_BASE_URL,
     publicUrlReachableByVidu: isPublicUrlReachableByVidu(),

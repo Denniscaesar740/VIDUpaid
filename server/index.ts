@@ -4,23 +4,43 @@ import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import { env, logger } from './config/env.ts';
+import { connectToDatabase, isDatabaseConnected } from './config/db.ts';
 import { viduRouter } from './routes/vidu.routes.ts';
 import { uploadRouter } from './routes/upload.routes.ts';
+import { authRouter } from './routes/auth.routes.ts';
+import { dataRouter } from './routes/data.routes.ts';
+import { adminRouter } from './routes/admin.routes.ts';
+import { securityHeaders } from './middleware/security.ts';
 import { ensureUploadsDir, UPLOADS_DIR } from './services/storage.service.ts';
 import { attachViduWebSocketProxy } from './ws/vidu-proxy.ts';
 
 export async function createAppServer() {
   await ensureUploadsDir();
+  try {
+    await connectToDatabase();
+  } catch (err) {
+    logger.error('db', 'MongoDB is not ready. Signup/login will fail until Atlas is reachable.', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 
   const app = express();
+  app.use(securityHeaders);
   app.use(cors());
   app.use(express.json({ limit: '25mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.status(200).json({ ok: true, service: 'avatar-live-ai-server' });
+    res.status(200).json({
+      ok: true,
+      service: 'avatar-live-ai-server',
+      database: isDatabaseConnected() ? env.MONGODB_DB_NAME : 'disconnected',
+    });
   });
 
   app.use('/uploads', express.static(UPLOADS_DIR));
+  app.use('/api/auth', authRouter);
+  app.use('/api/admin', adminRouter);
+  app.use('/api/data', dataRouter);
   app.use('/api/vidu', viduRouter);
   app.use('/api/upload', uploadRouter);
 
@@ -66,7 +86,7 @@ if (isDirectRun) {
       server.listen(env.PORT, () => {
         logger.info('server', `Backend listening on http://localhost:${env.PORT}`, {
           viduBaseUrl: env.VIDU_BASE_URL,
-          mockMode: Boolean(env.VIDU_MOCK_MODE),
+          database: isDatabaseConnected() ? env.MONGODB_DB_NAME : 'disconnected',
         });
       });
     })

@@ -1,12 +1,15 @@
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Clock,
+  KeyRound,
   MessageSquare,
   Plus,
   Sparkles,
   Trash2,
   UserCheck,
   Video,
+  Zap,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { useAppStore } from '@/store/app-store';
@@ -18,6 +21,20 @@ export function DashboardPage() {
   const sessions = useAppStore((s) => s.sessions);
   const deleteAvatar = useAppStore((s) => s.deleteAvatar);
   const setSelectedAvatarId = useAppStore((s) => s.setSelectedAvatarId);
+  const [account, setAccount] = useState<{ email: string; apiKey: string; credits: number } | null>(
+    null
+  );
+
+  useEffect(() => {
+    const token = localStorage.getItem('vidu_auth_token');
+    if (!token) return;
+    fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { user?: { email: string; apiKey: string; credits: number } } | null) => {
+        if (data?.user) setAccount(data.user);
+      })
+      .catch(() => undefined);
+  }, []);
 
   const handleStartCall = (avatarId: string) => {
     setSelectedAvatarId(avatarId);
@@ -62,6 +79,29 @@ export function DashboardPage() {
             </Link>
           </div>
         </div>
+
+        {/* Account & Credits Summary */}
+        {account && (
+          <div className="rounded-2xl border border-violet-500/20 bg-gradient-to-r from-violet-500/10 via-zinc-900/80 to-zinc-900/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Zap className="w-4 h-4 text-violet-400" />
+                <span className="text-sm font-semibold text-white">
+                  {account.credits} Credits Remaining
+                </span>
+              </div>
+              <p className="text-xs text-zinc-400">
+                Signed in as <span className="text-zinc-200">{account.email}</span>
+              </p>
+            </div>
+            <div className="flex items-center gap-2 rounded-xl bg-black/40 border border-white/10 px-3 py-2">
+              <KeyRound className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <code className="text-xs text-emerald-300 font-mono truncate max-w-[240px]">
+                {account.apiKey}
+              </code>
+            </div>
+          </div>
+        )}
 
         {/* Stats */}
         <div className="grid sm:grid-cols-3 gap-4">

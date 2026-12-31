@@ -118,6 +118,13 @@ export function useLiveSession() {
               ...(wsStatus === 'initializing' ? { phase: 'awaiting_conn_init_ack' } : {}),
             }));
           },
+          onClose: (code, reason) => {
+            if (code === 1008 || reason.toLowerCase().includes('insufficient credits')) {
+              void rtcRef.current?.disconnect();
+              wsRef.current?.disconnect();
+              window.location.assign('/billing');
+            }
+          },
           onError: (err) => {
             setState((prev) => ({ ...prev, error: err.message }));
           },
@@ -155,6 +162,15 @@ export function useLiveSession() {
         }, 1000);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Failed to start live call';
+        if (
+          typeof err === 'object' &&
+          err !== null &&
+          (('status' in err && (err as { status?: number }).status === 402) ||
+            ('code' in err && (err as { code?: string }).code === 'INSUFFICIENT_CREDITS'))
+        ) {
+          window.location.assign('/billing');
+          return;
+        }
         setState((prev) => ({ ...prev, phase: 'error', error: message }));
         if (sessionRecordIdRef.current) {
           updateSession(sessionRecordIdRef.current, {

@@ -36,7 +36,6 @@ export interface ViduDiagnosticsResponse {
   viduBaseUrl: string;
   viduWsUrl: string;
   expectedModel: string;
-  mockMode: boolean;
   storageProvider: string;
   publicBaseUrl: string;
   publicUrlReachableByVidu: boolean;
@@ -69,9 +68,23 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-function getViduOverrideHeaders(): Record<string, string> {
+function getViduRequestHeaders(includeJson = false): Record<string, string> {
+  const headers: Record<string, string> = includeJson
+    ? { 'Content-Type': 'application/json' }
+    : {};
   const customKey = useAppStore.getState().customViduApiKey?.trim();
-  return customKey ? { 'x-vidu-api-key': customKey } : {};
+  if (customKey) {
+    headers['x-vidu-api-key'] = customKey;
+  }
+  try {
+    const token = localStorage.getItem('vidu_auth_token')?.trim();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  } catch {
+    // localStorage may be unavailable in some test environments
+  }
+  return headers;
 }
 
 export async function createLiveSession(
@@ -79,7 +92,7 @@ export async function createLiveSession(
 ): Promise<ViduCreateSessionResponse> {
   const res = await fetch('/api/vidu/create-session', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getViduOverrideHeaders() },
+    headers: getViduRequestHeaders(true),
     body: JSON.stringify(input),
   });
 
@@ -102,7 +115,7 @@ export async function createEditingStreamSession(
 ): Promise<ViduCreateEditingStreamResponse> {
   const res = await fetch('/api/vidu/create-editing-stream', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getViduOverrideHeaders() },
+    headers: getViduRequestHeaders(true),
     body: JSON.stringify(input),
   });
 
@@ -121,14 +134,14 @@ export async function createEditingStreamSession(
 
 export async function queryLiveSession(liveId: string): Promise<ViduQuerySessionResponse> {
   const res = await fetch(`/api/vidu/query-session/${encodeURIComponent(liveId)}`, {
-    headers: getViduOverrideHeaders(),
+    headers: getViduRequestHeaders(),
   });
   return parseJsonOrThrow<ViduQuerySessionResponse>(res);
 }
 
 export async function queryRecording(liveId: string): Promise<ViduRecordingResponse> {
   const res = await fetch(`/api/vidu/query-recording/${encodeURIComponent(liveId)}`, {
-    headers: getViduOverrideHeaders(),
+    headers: getViduRequestHeaders(),
   });
   return parseJsonOrThrow<ViduRecordingResponse>(res);
 }

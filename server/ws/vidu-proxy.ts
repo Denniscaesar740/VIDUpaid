@@ -1,53 +1,35 @@
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { env, isViduConfigured, logger } from '../config/env.ts';
-import { ViduWsMessageType, type ViduWsMessage } from '../../src/types/vidu.ts';
+import {
+  deductUserCredits,
+  logUsageSummaryTransaction,
+  resolveApiKeyForVidu,
+} from '../services/auth.service.ts';
 
 export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
   const wss = new WebSocketServer({ server, path: '/ws/vidu' });
 
-  wss.on('connection', (clientWs, req) => {
+  wss.on('connection', async (clientWs, req) => {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
     const liveId = reqUrl.searchParams.get('live_id')?.trim();
     const mode = reqUrl.searchParams.get('mode')?.trim() || 'avatar';
     const clientSecret = reqUrl.searchParams.get('client_secret')?.trim();
     const apiKeyOverride = reqUrl.searchParams.get('api_key')?.trim();
+    const sessionToken = reqUrl.searchParams.get('auth_token')?.trim();
 
     if (!liveId) {
       clientWs.close(1008, 'Missing live_id query parameter');
       return;
     }
 
-    if (env.VIDU_MOCK_MODE) {
-      logger.warn('ws.proxy', 'Mock WebSocket session connected', { liveId });
-      clientWs.on('message', (raw) => {
-        try {
-          const msg = JSON.parse(raw.toString()) as ViduWsMessage;
-          if (msg.type === ViduWsMessageType.CONN_INIT) {
-            clientWs.send(
-              JSON.stringify({
-                type: ViduWsMessageType.CONN_INIT_ACK,
-                live_id: liveId,
-                seq_id: msg.seq_id,
-                payload: {
-                  conn_init_ack: {
-                    success: true,
-                    conn_id: `mock_conn_${Date.now()}`,
-                  },
-                },
-              })
-            );
-          } else if (msg.type === ViduWsMessageType.HANGUP) {
-            clientWs.close(1000, 'Mock hangup complete');
-          }
-        } catch {
-          // Ignore malformed frames in mock mode
-        }
-      });
+    const resolved = await resolveApiKeyForVidu(apiKeyOverride, sessionToken);
+    if (!resolved.ok) {
+      clientWs.close(1008, resolved.error.slice(0, 120));
       return;
     }
 
-    const effectiveApiKey = apiKeyOverride || (isViduConfigured() ? env.VIDU_API_KEY.trim() : '');
+    const effectiveApiKey = resolved.effectiveApiKey || (isViduConfigured() ? env.VIDU_API_KEY.trim() : '');
     if (!effectiveApiKey) {
       clientWs.close(1011, 'VIDU_API_KEY is not configured on the server');
       return;
@@ -68,6 +50,57 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
     });
 
     const pendingMessages: string[] = [];
+    const billedUserId = resolved.user?.id || null;
+    let billingTimer: ReturnType<typeof setInterval> | null = null;
+    let billedSeconds = 0;
+    let totalDeducted = 0;
+    let billingClosed = false;
+
+    const stopBillingTimer = () => {
+      if (billingTimer) {
+        clearInterval(billingTimer);
+        billingTimer = null;
+      }
+      if (!billingClosed && billedUserId && totalDeducted > 0) {
+        billingClosed = true;
+        void logUsageSummaryTransaction(billedUserId, totalDeducted, billedSeconds, mode);
+      }
+    };
+
+    const startBillingTimer = () => {
+      if (!billedUserId || billingTimer) return;
+      billingTimer = setInterval(async () => {
+        try {
+          const updated = await deductUserCredits(
+            billedUserId,
+            2,
+            `Live Vidu S3 stream (1s, ${mode})`,
+            false
+          );
+          if (!updated) {
+            logger.warn('ws.proxy', 'Closing stream: user out of credits', {
+              liveId,
+              userId: billedUserId,
+            });
+            stopBillingTimer();
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.close(1008, 'Insufficient credits');
+            }
+            if (upstreamWs.readyState === WebSocket.OPEN) {
+              upstreamWs.close(1000, 'Insufficient credits');
+            }
+            return;
+          }
+          billedSeconds += 1;
+          totalDeducted += 2;
+        } catch (err) {
+          logger.error('ws.proxy', 'Per-second credit deduction failed', {
+            liveId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }, 1000);
+    };
 
     upstreamWs.on('open', () => {
       logger.info('ws.proxy', 'Upstream Vidu WebSocket connected', { liveId });
@@ -84,6 +117,7 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
     });
 
     upstreamWs.on('close', (code, reason) => {
+      stopBillingTimer();
       logger.info('ws.proxy', 'Upstream Vidu WebSocket closed', {
         liveId,
         code,
@@ -125,6 +159,10 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
 
     clientWs.on('message', (data) => {
       const text = data.toString();
+      if (text === '{"type":"billing_start"}') {
+        startBillingTimer();
+        return;
+      }
       if (upstreamWs.readyState === WebSocket.OPEN) {
         upstreamWs.send(text);
       } else if (upstreamWs.readyState === WebSocket.CONNECTING) {
@@ -133,6 +171,7 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
     });
 
     clientWs.on('close', () => {
+      stopBillingTimer();
       if (
         upstreamWs.readyState === WebSocket.OPEN ||
         upstreamWs.readyState === WebSocket.CONNECTING
