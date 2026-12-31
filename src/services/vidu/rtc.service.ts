@@ -355,6 +355,8 @@ export class ViduRtcService {
         console.info('[ViduRTC] videoSubscribeStateChanged:', userId, 'state:', newState);
         if (newState === 3 && (!credentials.render_uid || userId === credentials.render_uid)) {
           this.remoteUserId = userId;
+          this.attachedRemoteUserId = null;
+          this.attachedRemoteEl = null;
           if (this.remoteVideoElement) {
             this.attachRemoteView(userId, this.remoteVideoElement);
           }
@@ -386,7 +388,6 @@ export class ViduRtcService {
               }
             }, 600);
           }
-          this.callbacks.onRemoteVideoAvailable?.(userId);
         }
       });
 
