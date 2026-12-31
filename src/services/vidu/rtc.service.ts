@@ -376,7 +376,15 @@ export class ViduRtcService {
             this.attachRemoteView(userId, this.remoteVideoElement);
           }
           if (typeof engineAny.subscribeRemoteMediaStream === 'function') {
-            engineAny.subscribeRemoteMediaStream(userId, videoTrack, true, false);
+            setTimeout(() => {
+              try {
+                void Promise.resolve(
+                  engineAny.subscribeRemoteMediaStream(userId, videoTrack, true, false)
+                ).catch(() => undefined);
+              } catch {
+                // Ignore transient DataChannel not-open race; AliRTC will retry/subscribe
+              }
+            }, 600);
           }
           this.callbacks.onRemoteVideoAvailable?.(userId);
         }
