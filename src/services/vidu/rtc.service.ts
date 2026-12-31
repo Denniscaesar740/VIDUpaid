@@ -447,9 +447,6 @@ export class ViduRtcService {
         if (this.remoteVideoElement) {
           this.attachRemoteView(target, this.remoteVideoElement);
         }
-        if (typeof engineAny.subscribeRemoteMediaStream === 'function') {
-          engineAny.subscribeRemoteMediaStream(target, 1, true, false);
-        }
       }
     }
   }
