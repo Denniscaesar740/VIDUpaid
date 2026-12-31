@@ -34,7 +34,13 @@ if (!parsed.success) {
   throw new Error('Invalid server environment configuration');
 }
 
-export const env = parsed.data;
+export const env = {
+  ...parsed.data,
+  PUBLIC_BASE_URL:
+    parsed.data.PUBLIC_BASE_URL === 'http://localhost:3001' && process.env.RENDER_EXTERNAL_URL
+      ? process.env.RENDER_EXTERNAL_URL
+      : parsed.data.PUBLIC_BASE_URL,
+};
 
 export function isViduConfigured(): boolean {
   return Boolean(env.VIDU_API_KEY && env.VIDU_API_KEY.trim().length > 0);
