@@ -124,7 +124,8 @@ export function attachViduWebSocketProxy(server: HttpServer): WebSocketServer {
         reason: reason.toString(),
       });
       if (clientWs.readyState === WebSocket.OPEN) {
-        clientWs.close(code === 1005 ? 1000 : code, reason.toString());
+        const safeCode = code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
+        clientWs.close(safeCode, reason.toString().slice(0, 120));
       }
     });
 
